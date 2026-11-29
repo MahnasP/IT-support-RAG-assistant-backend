@@ -9,3 +9,6 @@ wheels/
 # Virtual environments
 .venv
 .env
+
+temp-steps.md
+data/sample_kb/*

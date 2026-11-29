@@ -1,7 +1,8 @@
 from functools import lru_cache
-
+from pathlib import Path
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+BASE_DIR=Path(__file__).resolve().parents[3]
 
 class Settings(BaseSettings):
     """Application settings loaded from environment variables and .env."""
@@ -14,12 +15,13 @@ class Settings(BaseSettings):
     # LLM & Embedding Providers
     groq_api_key: str = ""
     openai_api_key: str = ""
-    llm_model: str = "llama-3.3-70b-versatile"
+    llm_model: str = "openai/gpt-oss-120b"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
     # Vector Store (Pinecone)
     pinecone_api_key: str = ""
-    pinecone_index_name: str = "it-support-rag"
+    pinecone_index_name: str = "IT-support-RAG"
+    top_k:int=4
 
     # Web Search (Tavily)
     tavily_api_key: str = ""
@@ -29,8 +31,15 @@ class Settings(BaseSettings):
     langchain_api_key: str = ""
     langchain_project: str = "it-support-rag-assistant"
 
+    max_retries:int=1
+    admin_api_key:str="change-me"
+
+    audit_db_path:str=str(BASE_DIR/"data"/"audit.db")
+    upload_dir:str=str(BASE_DIR/"uploads")
+    sample_kb_dir:str=str(BASE_DIR/"data"/"sample_kb")
+
     model_config = SettingsConfigDict(
-        env_file=".env",
+        env_file=str(BASE_DIR/".env"),
         env_file_encoding="utf-8",
         extra="ignore",
     )
