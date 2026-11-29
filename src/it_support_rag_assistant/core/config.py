@@ -20,7 +20,8 @@ class Settings(BaseSettings):
 
     # Vector Store (Pinecone)
     pinecone_api_key: str = ""
-    pinecone_index_name: str = "IT-support-RAG"
+    pinecone_index_name: str = "it-support-rag"
+    pinecone_namespace: str = ""
     top_k:int=4
 
     # Web Search (Tavily)

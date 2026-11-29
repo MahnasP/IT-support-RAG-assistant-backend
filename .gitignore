@@ -11,4 +11,5 @@ wheels/
 .env
 
 temp-steps.md
+temprun.py
 data/sample_kb/*
