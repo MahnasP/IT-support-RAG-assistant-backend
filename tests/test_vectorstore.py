@@ -44,11 +44,10 @@ def test_get_retriever_uses_settings_top_k_and_custom_kwargs(
     mock_store.as_retriever.return_value = "retriever-instance"
 
     monkeypatch.setattr(vs_module, "get_settings", lambda: fake_settings)
-    monkeypatch.setattr(vs_module, "get_vectorstore", lambda namespace=None: mock_store)
+    monkeypatch.setattr(vs_module, "get_vectorstore", lambda: mock_store)
 
     retriever = vs_module.get_retriever(
         search_kwargs={"filter": {"document_type": "policy"}},
-        namespace="policies",
     )
 
     assert retriever == "retriever-instance"
@@ -64,7 +63,7 @@ def test_add_documents_batches_and_handles_empty(monkeypatch: pytest.MonkeyPatch
 
     mock_store = MagicMock()
     mock_store.add_documents.side_effect = [["id-1", "id-2"], ["id-3"]]
-    monkeypatch.setattr(vs_module, "get_vectorstore", lambda namespace=None: mock_store)
+    monkeypatch.setattr(vs_module, "get_vectorstore", lambda: mock_store)
 
     docs = [Document(page_content=f"doc {i}") for i in range(3)]
     ids = vs_module.add_documents(docs, batch_size=2, ids=["id-1", "id-2", "id-3"])
@@ -73,28 +72,41 @@ def test_add_documents_batches_and_handles_empty(monkeypatch: pytest.MonkeyPatch
     assert mock_store.add_documents.call_count == 2
 
 
-def test_get_vectorstore_uses_configured_namespace_and_allows_override(
+def test_get_vectorstore_uses_configured_namespace(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Default namespace comes from settings.pinecone_namespace unless explicitly overridden."""
-    fake_settings = SimpleNamespace(
-        pinecone_index_name="it-support-rag",
-        pinecone_api_key="pc-test-key",
-        pinecone_namespace="support-kb",
-    )
+    """Namespace comes solely from settings.pinecone_namespace (None when empty)."""
     captured: list[dict] = []
 
     def fake_store(**kwargs):
         captured.append(kwargs)
         return "store"
 
-    monkeypatch.setattr(vs_module, "get_settings", lambda: fake_settings)
     monkeypatch.setattr(vs_module, "ensure_index", lambda *args, **kwargs: None)
     monkeypatch.setattr(vs_module, "get_embeddings", lambda: "embedder")
     monkeypatch.setattr(vs_module, "PineconeVectorStore", fake_store)
 
+    monkeypatch.setattr(
+        vs_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            pinecone_index_name="it-support-rag",
+            pinecone_api_key="pc-test-key",
+            pinecone_namespace="support-kb",
+        ),
+    )
     vs_module.get_vectorstore()
-    vs_module.get_vectorstore(namespace="custom-ns")
+
+    monkeypatch.setattr(
+        vs_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            pinecone_index_name="it-support-rag",
+            pinecone_api_key="pc-test-key",
+            pinecone_namespace="",
+        ),
+    )
+    vs_module.get_vectorstore()
 
     assert captured[0]["namespace"] == "support-kb"
-    assert captured[1]["namespace"] == "custom-ns"
+    assert captured[1]["namespace"] is None

@@ -9,6 +9,18 @@ from docx.text.paragraph import Paragraph
 from langchain_core.documents import Document
 
 PAGE_MARKER_FMT = "<!-- PAGE:{page} -->"
+_PROJECT_ROOT = Path(__file__).resolve().parents[3]
+
+
+def _relative_file_path(file_path: Path) -> str:
+    """Return a portable repo-relative POSIX path, or filename if outside the repo."""
+    resolved = file_path.resolve()
+    for root in (_PROJECT_ROOT, Path.cwd().resolve()):
+        try:
+            return resolved.relative_to(root).as_posix()
+        except ValueError:
+            continue
+    return file_path.name
 
 _HEADING_PREFIXES: dict[str, str] = {
     "Title": "# ",
@@ -143,7 +155,7 @@ def load_document(file_path: Path, document_type: str | None = None) -> list[Doc
 
     metadata: dict[str, str] = {
         "source": file_path.name,
-        "file_path": str(file_path),
+        "file_path": _relative_file_path(file_path),
         "file_type": suffix.lstrip("."),
     }
     if document_type:

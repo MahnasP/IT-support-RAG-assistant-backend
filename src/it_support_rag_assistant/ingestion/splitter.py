@@ -26,7 +26,7 @@ _STOP_RE = re.compile(
     re.IGNORECASE,
 )
 _ESCALATION_RE = re.compile(
-    r"(?:^|\b)(?:ESCALAT(?:E|ION)|TIER[\s-]?[23]\b|L[23]\s+SUPPORT|ON-?CALL|SERVICE DESK|REASSIGN TICKET)",
+    r"(?:^|\b)(?:escalat(?:e\s+(?:to|immediately|this|the|ticket|incident)|ion\s+(?:route|path|target|matrix|contact)\s*:)|tier[\s-]?[23]\b|l[23]\s+support|on-?call|reassign\s+ticket)",
     re.IGNORECASE,
 )
 
@@ -79,6 +79,11 @@ _HEADER_SPLITTER = MarkdownHeaderTextSplitter(
     ],
     strip_headers=False,
 )
+
+
+def _clean_heading(text: str) -> str:
+    """Strip Markdown bold/italic emphasis wrappers from extracted heading text."""
+    return re.sub(r"(\*\*|__)(.*?)\1", r"\2", text).strip()
 
 
 def _normalize_document_type(raw_type: object) -> str:
@@ -714,7 +719,8 @@ def split_documents(
         active_page: int | None = None
 
         for hdoc in header_docs:
-            hmeta = {k: str(v) for k, v in hdoc.metadata.items() if v}
+            hmeta = {k: _clean_heading(str(v)) for k, v in hdoc.metadata.items() if v}
+            hmeta = {k: v for k, v in hmeta.items() if v}
             section_path = " > ".join(
                 hmeta[k] for k in ("h1", "h2", "h3", "h4") if k in hmeta
             )

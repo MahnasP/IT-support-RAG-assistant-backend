@@ -8,7 +8,6 @@ from it_support_rag_assistant.rag.vectorstore import add_documents
 def run_ingestion(
     file_path: Path,
     document_type: str | None = None,
-    namespace: str | None = None,
     chunk_size: int = 750,
     chunk_overlap: int = 120,
 ) -> int:
@@ -28,5 +27,5 @@ def run_ingestion(
     if not chunks:
         return 0
 
-    stored_ids = add_documents(chunks, namespace=namespace)
+    stored_ids = add_documents(chunks)
     return len(stored_ids)

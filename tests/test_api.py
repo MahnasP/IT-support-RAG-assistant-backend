@@ -1,8 +1,343 @@
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
 from fastapi.testclient import TestClient
+import pytest
+
+from it_support_rag_assistant.core.config import Settings
+from it_support_rag_assistant.services import audit_service, chat_service, ingest_service
+
+ADMIN_HEADERS = {"X-API-Key": "test-admin-key"}
 
 
-def test_health_check(client: TestClient) -> None:
-    """Verify the health endpoint returns ok."""
-    response = client.get("/api/v1/health")
+# ---------------------------------------------------------------------------
+# Health & Readiness
+# ---------------------------------------------------------------------------
+
+
+def test_health_and_readiness_checks(client: TestClient) -> None:
+    """Verify liveness and readiness endpoints return expected payloads."""
+    health = client.get("/api/v1/health")
+    assert health.status_code == 200
+    assert health.json() == {"status": "ok"}
+
+    ready = client.get("/api/v1/ready")
+    assert ready.status_code == 200
+    assert ready.json() == {"status": "ready"}
+
+
+def test_readiness_returns_503_when_audit_db_fails(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Return 503 if audit storage initialization fails during readiness check."""
+    from it_support_rag_assistant.api.v1 import health as health_module
+
+    def fail_init() -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(health_module, "init_audit_db", fail_init)
+    response = client.get("/api/v1/ready")
+    assert response.status_code == 503
+
+
+# ---------------------------------------------------------------------------
+# Chat Endpoint
+# ---------------------------------------------------------------------------
+
+
+def test_chat_success_records_audit_and_returns_citations(
+    client: TestClient,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Valid chat request executes graph, stores audit record, and returns structured response."""
+    fake_result = {
+        "question": "How do I reset MFA?",
+        "session_id": "sess-1",
+        "route": "kb",
+        "kb_grade": "good",
+        "retries": 0,
+        "kb_documents": [],
+        "web_results": [],
+        "generation": "Open the Identity Portal and choose Enroll or replace MFA.",
+        "answer_source": "kb",
+        "confidence": "high",
+        "citations": [
+            {
+                "type": "kb",
+                "title": "MFA Guide",
+                "source": "07_mfa.pdf",
+                "page_label": "2",
+                "section_path": "MFA Guide > Reset",
+            }
+        ],
+        "trace": ["router:kb", "retrieve_kb:1", "grade_kb:good", "generate_kb"],
+    }
+    fake_graph = SimpleNamespace(invoke=lambda _state: fake_result)
+    monkeypatch.setattr(chat_service, "get_compiled_graph", lambda: fake_graph)
+
+    response = client.post(
+        "/api/v1/chat",
+        json={"query": "  How do I reset MFA?  ", "session_id": " sess-1 "},
+    )
     assert response.status_code == 200
-    assert response.json() == {"status": "ok"}
+    data = response.json()
+    assert data["answer"] == "Open the Identity Portal and choose Enroll or replace MFA."
+    assert data["answer_source"] == "kb"
+    assert data["confidence"] == "high"
+    assert data["session_id"] == "sess-1"
+    assert data["trace"] == fake_result["trace"]
+    assert data["sources"][0]["source"] == "07_mfa.pdf"
+    assert data["sources"][0]["page_label"] == "2"
+    assert isinstance(data["audit_id"], int)
+
+    stored = audit_service.get_audit_record(data["audit_id"], db_path=test_settings.audit_db_path)
+    assert stored is not None
+    assert stored.status == "success"
+    assert stored.answer_source == "kb"
+
+
+def test_chat_rejects_whitespace_only_query_and_normalizes_blank_session(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Whitespace-only queries fail validation; whitespace session_id becomes None."""
+    blank_resp = client.post("/api/v1/chat", json={"query": "   "})
+    assert blank_resp.status_code == 422
+
+    captured_states: list[dict[str, Any]] = []
+
+    def fake_invoke(state: dict[str, Any]) -> dict[str, Any]:
+        captured_states.append(state)
+        return {"question": state["question"], "generation": "", "trace": ["router:direct"]}
+
+    monkeypatch.setattr(chat_service, "get_compiled_graph", lambda: SimpleNamespace(invoke=fake_invoke))
+    resp = client.post("/api/v1/chat", json={"query": "hi", "session_id": "   "})
+    assert resp.status_code == 200
+    assert captured_states[0]["session_id"] is None
+    assert resp.json()["session_id"] is None
+    assert "IT Service Desk" in resp.json()["answer"]
+
+
+def test_chat_succeeds_even_if_audit_logging_fails(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Audit DB failure should not fail the user's chat response."""
+    fake_graph = SimpleNamespace(
+        invoke=lambda state: {
+            "question": state["question"],
+            "generation": "Use VPN client 5.1.",
+            "answer_source": "kb",
+            "confidence": "high",
+            "citations": [],
+            "trace": ["router:kb", "generate_kb"],
+        }
+    )
+    monkeypatch.setattr(chat_service, "get_compiled_graph", lambda: fake_graph)
+    monkeypatch.setattr(
+        chat_service,
+        "log_workflow_execution",
+        lambda *args, **kwargs: (_ for _ in ()).throw(OSError("db locked")),
+    )
+
+    resp = client.post("/api/v1/chat", json={"query": "VPN version?"})
+    assert resp.status_code == 200
+    assert resp.json()["answer"] == "Use VPN client 5.1."
+    assert resp.json()["audit_id"] is None
+
+
+def test_chat_returns_502_and_audits_error_on_workflow_failure(
+    client: TestClient,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Workflow exceptions record an error audit row and return HTTP 502."""
+    def failing_invoke(_state: dict[str, Any]) -> dict[str, Any]:
+        raise RuntimeError("Groq timeout")
+
+    monkeypatch.setattr(chat_service, "get_compiled_graph", lambda: SimpleNamespace(invoke=failing_invoke))
+
+    resp = client.post("/api/v1/chat", json={"query": "My laptop won't boot", "session_id": "s-err"})
+    assert resp.status_code == 502
+
+    records = audit_service.list_audit_records(session_id="s-err", db_path=test_settings.audit_db_path)
+    assert len(records) == 1
+    assert records[0].status == "error"
+    assert "Groq timeout" in (records[0].error_message or "")
+
+
+# ---------------------------------------------------------------------------
+# Ingest Endpoint
+# ---------------------------------------------------------------------------
+
+
+def test_ingest_requires_valid_admin_api_key(client: TestClient) -> None:
+    """Missing or wrong admin API key returns 401."""
+    no_key = client.post("/api/v1/ingest", files={"file": ("a.txt", b"hello", "text/plain")})
+    assert no_key.status_code == 401
+
+    bad_key = client.post(
+        "/api/v1/ingest",
+        headers={"X-API-Key": "wrong"},
+        files={"file": ("a.txt", b"hello", "text/plain")},
+    )
+    assert bad_key.status_code == 401
+
+
+def test_ingest_success_sanitizes_path_and_cleans_temp_dir(
+    client: TestClient,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Upload saves into temp subdir with clean filename, runs ingestion, and deletes temp dir."""
+    seen: list[tuple[str, str | None, bool]] = []
+
+    def fake_run_ingestion(path: Path, document_type: str | None = None) -> int:
+        seen.append((path.name, document_type, path.exists()))
+        return 3
+
+    monkeypatch.setattr(ingest_service, "run_ingestion", fake_run_ingestion)
+
+    resp = client.post(
+        "/api/v1/ingest",
+        headers=ADMIN_HEADERS,
+        files={"file": ("../../secret/vpn_faq.md", b"# FAQ\nQ: VPN?\nA: Yes.", "text/markdown")},
+        data={"document_type": "FAQ"},
+    )
+    assert resp.status_code == 200
+    assert resp.json() == {
+        "filename": "vpn_faq.md",
+        "document_type": "faq",
+        "chunks_indexed": 3,
+        "status": "indexed",
+    }
+    assert seen == [("vpn_faq.md", "faq", True)]
+
+    upload_root = Path(test_settings.upload_dir)
+    assert list(upload_root.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("filename", "content", "doc_type", "expected_status"),
+    [
+        ("script.exe", b"binary", None, 415),
+        ("empty.txt", b"", None, 400),
+        ("notes.txt", b"valid content", "invalid_type", 400),
+    ],
+)
+def test_ingest_validation_errors_clean_temp_dir(
+    client: TestClient,
+    test_settings: Settings,
+    filename: str,
+    content: bytes,
+    doc_type: str | None,
+    expected_status: int,
+) -> None:
+    """Invalid extension, empty file, and invalid document_type return proper 4xx codes."""
+    data = {"document_type": doc_type} if doc_type is not None else {}
+    resp = client.post(
+        "/api/v1/ingest",
+        headers=ADMIN_HEADERS,
+        files={"file": (filename, content, "application/octet-stream")},
+        data=data,
+    )
+    assert resp.status_code == expected_status
+    upload_root = Path(test_settings.upload_dir)
+    if upload_root.exists():
+        assert list(upload_root.iterdir()) == []
+
+
+def test_ingest_rejects_oversized_malformed_empty_extracted_and_upstream_errors(
+    client: TestClient,
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify 413 on oversized upload, 400 on malformed/0-chunk doc, and 502 on backend failure."""
+    # Oversized -> 413
+    monkeypatch.setattr(ingest_service, "MAX_UPLOAD_BYTES", 10)
+    too_big = client.post(
+        "/api/v1/ingest",
+        headers=ADMIN_HEADERS,
+        files={"file": ("big.txt", b"0123456789abcdef", "text/plain")},
+    )
+    assert too_big.status_code == 413
+    assert list(Path(test_settings.upload_dir).iterdir()) == []
+
+    monkeypatch.setattr(ingest_service, "MAX_UPLOAD_BYTES", 1024 * 1024)
+
+    # Malformed -> 400
+    monkeypatch.setattr(
+        ingest_service,
+        "run_ingestion",
+        lambda *args, **kwargs: (_ for _ in ()).throw(ValueError("Malformed PDF")),
+    )
+    malformed = client.post(
+        "/api/v1/ingest",
+        headers=ADMIN_HEADERS,
+        files={"file": ("bad.pdf", b"%PDF-corrupt", "application/pdf")},
+    )
+    assert malformed.status_code == 400
+
+    # Zero extractable chunks -> 400
+    monkeypatch.setattr(ingest_service, "run_ingestion", lambda *args, **kwargs: 0)
+    blank = client.post(
+        "/api/v1/ingest",
+        headers=ADMIN_HEADERS,
+        files={"file": ("scan.pdf", b"%PDF-1.4", "application/pdf")},
+    )
+    assert blank.status_code == 400
+
+    # Upstream vectorstore failure -> 502
+    monkeypatch.setattr(
+        ingest_service,
+        "run_ingestion",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("Pinecone 503")),
+    )
+    upstream = client.post(
+        "/api/v1/ingest",
+        headers=ADMIN_HEADERS,
+        files={"file": ("ok.txt", b"hello", "text/plain")},
+    )
+    assert upstream.status_code == 502
+    assert list(Path(test_settings.upload_dir).iterdir()) == []
+
+
+# ---------------------------------------------------------------------------
+# Audit Endpoints
+# ---------------------------------------------------------------------------
+
+
+def test_audit_endpoints_require_admin_and_return_records(
+    client: TestClient,
+    test_settings: Settings,
+) -> None:
+    """Admin audit endpoints list, filter, paginate, and handle missing/invalid IDs."""
+    assert client.get("/api/v1/audit").status_code == 401
+    assert client.get("/api/v1/audit/1").status_code == 401
+
+    id1 = audit_service.log_workflow_execution(
+        {"question": "Q1", "session_id": "s1", "answer_source": "kb"},
+        db_path=test_settings.audit_db_path,
+    )
+    id2 = audit_service.log_workflow_execution(
+        {"question": "Q2", "session_id": "s2", "answer_source": "web"},
+        db_path=test_settings.audit_db_path,
+    )
+
+    listed = client.get("/api/v1/audit?limit=10&offset=0", headers=ADMIN_HEADERS)
+    assert listed.status_code == 200
+    assert [item["id"] for item in listed.json()["items"]] == [id2, id1]
+
+    filtered = client.get("/api/v1/audit?session_id=s1", headers=ADMIN_HEADERS)
+    assert filtered.status_code == 200
+    assert [item["id"] for item in filtered.json()["items"]] == [id1]
+
+    single = client.get(f"/api/v1/audit/{id2}", headers=ADMIN_HEADERS)
+    assert single.status_code == 200
+    assert single.json()["question"] == "Q2"
+
+    assert client.get("/api/v1/audit/999999", headers=ADMIN_HEADERS).status_code == 404
+    assert client.get("/api/v1/audit/0", headers=ADMIN_HEADERS).status_code == 400

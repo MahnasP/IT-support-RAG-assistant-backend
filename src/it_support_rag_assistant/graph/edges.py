@@ -1,6 +1,26 @@
+from typing import Literal
+
+from it_support_rag_assistant.core.config import get_settings
 from it_support_rag_assistant.graph.state import GraphState
 
 
-def decide_to_generate(state: GraphState) -> str:
-    """Route to web search or final generation."""
-    return "web_search" if state.get("web_search") else "generate"
+def route_after_router(state: GraphState) -> Literal["retrieve_kb", "fallback_answer"]:
+    """Route KB questions to Pinecone retrieval and general chat directly to fallback."""
+    return "retrieve_kb" if state.get("route", "kb") == "kb" else "fallback_answer"
+
+
+def route_after_kb_grade(
+    state: GraphState,
+) -> Literal["generate_kb", "rewrite_query", "web_search"]:
+    """Proceed to KB answer if good; rewrite/retry up to max_retries, then fall back to web."""
+    if state.get("kb_grade") == "good":
+        return "generate_kb"
+    retries = state.get("retries", 0)
+    if retries < get_settings().max_retries:
+        return "rewrite_query"
+    return "web_search"
+
+
+def route_after_web_grade(state: GraphState) -> Literal["generate_web", "fallback_answer"]:
+    """Proceed to web answer if web evidence is good; otherwise give a transparent fallback."""
+    return "generate_web" if state.get("web_grade") == "good" else "fallback_answer"

@@ -41,18 +41,15 @@ def ensure_index(
             time.sleep(1)
 
 
-def get_vectorstore(namespace: str | None = None) -> PineconeVectorStore:
+def get_vectorstore() -> PineconeVectorStore:
     """Return a PineconeVectorStore bound to the configured index and namespace."""
     settings = get_settings()
     ensure_index(settings.pinecone_index_name, settings.pinecone_api_key)
-    resolved_namespace = (
-        namespace if namespace is not None else (settings.pinecone_namespace or None)
-    )
     return PineconeVectorStore(
         index_name=settings.pinecone_index_name,
         embedding=get_embeddings(),
         pinecone_api_key=settings.pinecone_api_key,
-        namespace=resolved_namespace,
+        namespace=settings.pinecone_namespace or None,
     )
 
 
@@ -60,7 +57,6 @@ def get_retriever(
     k: int | None = None,
     search_type: str = "similarity",
     search_kwargs: dict[str, Any] | None = None,
-    namespace: str | None = None,
 ) -> VectorStoreRetriever:
     """Return a LangChain retriever backed by the configured Pinecone vector store."""
     settings = get_settings()
@@ -68,7 +64,7 @@ def get_retriever(
         "k": k if k is not None else settings.top_k,
         **(search_kwargs or {}),
     }
-    return get_vectorstore(namespace=namespace).as_retriever(
+    return get_vectorstore().as_retriever(
         search_type=search_type,
         search_kwargs=resolved_kwargs,
     )
@@ -76,7 +72,6 @@ def get_retriever(
 
 def add_documents(
     documents: list[Document],
-    namespace: str | None = None,
     batch_size: int = 100,
     ids: list[str] | None = None,
 ) -> list[str]:
@@ -88,7 +83,7 @@ def add_documents(
 
     # TODO: Generate deterministic chunk IDs when `ids` is None (e.g., hash of source + chunk index + content)
     #       so re-ingesting the same document upserts in place instead of creating duplicate vectors.
-    vectorstore = get_vectorstore(namespace=namespace)
+    vectorstore = get_vectorstore()
     stored_ids: list[str] = []
     for start in range(0, len(documents), batch_size):
         batch = documents[start : start + batch_size]

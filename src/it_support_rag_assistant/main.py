@@ -1,8 +1,21 @@
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
 
 from it_support_rag_assistant.api.v1.router import api_router
 from it_support_rag_assistant.core.config import get_settings
 from it_support_rag_assistant.core.logging import setup_logging
+from it_support_rag_assistant.services.audit_service import init_audit_db
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+    """Initialize application resources on startup."""
+    await asyncio.to_thread(init_audit_db)
+    yield
 
 
 def create_app() -> FastAPI:
@@ -13,6 +26,14 @@ def create_app() -> FastAPI:
     application = FastAPI(
         title=settings.app_name,
         debug=settings.debug,
+        lifespan=lifespan,
+    )
+    application.add_middleware(
+        CORSMiddleware,
+        allow_origins=["*"],
+        allow_credentials=False,
+        allow_methods=["*"],
+        allow_headers=["*"],
     )
     application.include_router(api_router, prefix=settings.api_v1_prefix)
     return application

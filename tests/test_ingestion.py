@@ -401,10 +401,10 @@ def test_run_ingestion_upserts_chunks_and_skips_empty(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """run_ingestion loads, splits, and passes chunks to add_documents."""
-    captured: list[tuple[list[Document], str | None]] = []
+    captured: list[list[Document]] = []
 
-    def fake_add_documents(chunks: list[Document], namespace: str | None = None) -> list[str]:
-        captured.append((chunks, namespace))
+    def fake_add_documents(chunks: list[Document]) -> list[str]:
+        captured.append(chunks)
         return [f"id-{i}" for i in range(len(chunks))]
 
     monkeypatch.setattr(pipeline_module, "add_documents", fake_add_documents)
@@ -416,9 +416,33 @@ def test_run_ingestion_upserts_chunks_and_skips_empty(
 
     faq_file = tmp_path / "faq.md"
     faq_file.write_text("# IT FAQ\n\nQ: Reset VPN?\nA: Reinstall the profile.", encoding="utf-8")
-    count = pipeline_module.run_ingestion(faq_file, document_type="faq", namespace="it-faq")
+    count = pipeline_module.run_ingestion(faq_file, document_type="faq")
 
     assert count == 1
     assert len(captured) == 1
-    assert captured[0][0][0].metadata["document_type"] == "faq"
-    assert captured[0][1] == "it-faq"
+    assert captured[0][0].metadata["document_type"] == "faq"
+
+
+def test_portable_file_path_clean_headings_and_no_false_escalation(tmp_path: Path) -> None:
+    """Ensure portable file_path, clean bold headings, and no false escalation on boilerplate."""
+    repo_sample = Path("data/sample_kb/14_SAP_S4HANA_Support_Guide.pdf")
+    if repo_sample.exists():
+        loaded = load_document(repo_sample, document_type="technical")
+        assert loaded[0].metadata["file_path"] == "data/sample_kb/14_SAP_S4HANA_Support_Guide.pdf"
+
+    outside_md = tmp_path / "guide.md"
+    outside_md.write_text(
+        "# **ERP Guide**\n\n"
+        "PURPOSE AND SUMMARY: Overview text.\n"
+        "Applicability: If outside authority, stop and use the stated escalation route.\n\n"
+        "## **Recovery**\n\n"
+        "Check transaction commit status first.",
+        encoding="utf-8",
+    )
+    outside_docs = load_document(outside_md, document_type="technical")
+    assert outside_docs[0].metadata["file_path"] == "guide.md"
+
+    chunks = split_documents(outside_docs)
+    assert chunks[0].metadata["h1"] == "ERP Guide"
+    assert all(not c.metadata["has_escalation"] for c in chunks)
+    assert all("escalation_route" not in c.metadata for c in chunks)
