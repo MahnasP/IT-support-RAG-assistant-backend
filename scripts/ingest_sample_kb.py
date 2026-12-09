@@ -3,6 +3,7 @@ import sys
 from pathlib import Path
 
 from it_support_rag_assistant.core.config import get_settings
+from it_support_rag_assistant.core.tracing import flush_langfuse
 from it_support_rag_assistant.ingestion.loaders import load_document
 from it_support_rag_assistant.ingestion.pipeline import run_ingestion
 from it_support_rag_assistant.ingestion.splitter import split_documents
@@ -91,6 +92,8 @@ def main() -> int:
         kb_dir=args.dir,
         dry_run=args.dry_run,
     )
+    if not args.dry_run:
+        flush_langfuse()
     print(f"\nDone: {files_ok} files processed, {total_chunks} total chunks, {len(failures)} failures.")
     return 1 if failures else 0
 

@@ -13,5 +13,9 @@ wheels/
 temp-steps.md
 temprun.py
 data/sample_kb/*
+data/audit.db*
+uploads/
+workflow_graph.png
+.agents/
 TODO.md
 RAG architecture ss.png

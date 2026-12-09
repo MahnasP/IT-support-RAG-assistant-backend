@@ -75,7 +75,7 @@ def test_chat_success_records_audit_and_returns_citations(
         ],
         "trace": ["router:kb", "retrieve_kb:1", "grade_kb:good", "generate_kb"],
     }
-    fake_graph = SimpleNamespace(invoke=lambda _state: fake_result)
+    fake_graph = SimpleNamespace(invoke=lambda _state, **_kwargs: fake_result)
     monkeypatch.setattr(chat_service, "get_compiled_graph", lambda: fake_graph)
 
     response = client.post(
@@ -109,7 +109,7 @@ def test_chat_rejects_whitespace_only_query_and_normalizes_blank_session(
 
     captured_states: list[dict[str, Any]] = []
 
-    def fake_invoke(state: dict[str, Any]) -> dict[str, Any]:
+    def fake_invoke(state: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
         captured_states.append(state)
         return {"question": state["question"], "generation": "", "trace": ["router:direct"]}
 
@@ -127,7 +127,7 @@ def test_chat_succeeds_even_if_audit_logging_fails(
 ) -> None:
     """Audit DB failure should not fail the user's chat response."""
     fake_graph = SimpleNamespace(
-        invoke=lambda state: {
+        invoke=lambda state, **_kwargs: {
             "question": state["question"],
             "generation": "Use VPN client 5.1.",
             "answer_source": "kb",
@@ -155,7 +155,7 @@ def test_chat_returns_502_and_audits_error_on_workflow_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Workflow exceptions record an error audit row and return HTTP 502."""
-    def failing_invoke(_state: dict[str, Any]) -> dict[str, Any]:
+    def failing_invoke(_state: dict[str, Any], **_kwargs: Any) -> dict[str, Any]:
         raise RuntimeError("Groq timeout")
 
     monkeypatch.setattr(chat_service, "get_compiled_graph", lambda: SimpleNamespace(invoke=failing_invoke))

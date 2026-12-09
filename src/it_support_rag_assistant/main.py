@@ -8,14 +8,16 @@ from fastapi.middleware.cors import CORSMiddleware
 from it_support_rag_assistant.api.v1.router import api_router
 from it_support_rag_assistant.core.config import get_settings
 from it_support_rag_assistant.core.logging import setup_logging
+from it_support_rag_assistant.core.tracing import shutdown_langfuse
 from it_support_rag_assistant.services.audit_service import init_audit_db
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize application resources on startup."""
+    """Initialize application resources on startup and flush telemetry on shutdown."""
     await asyncio.to_thread(init_audit_db)
     yield
+    await asyncio.to_thread(shutdown_langfuse)
 
 
 def create_app() -> FastAPI:

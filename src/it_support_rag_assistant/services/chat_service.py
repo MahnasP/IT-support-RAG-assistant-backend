@@ -6,6 +6,7 @@ from typing import Any
 
 from langgraph.graph.state import CompiledStateGraph
 
+from it_support_rag_assistant.core.tracing import trace_chat_workflow
 from it_support_rag_assistant.graph.workflow import build_graph
 from it_support_rag_assistant.schemas.chat import ChatRequest, ChatResponse, SourceDocument
 from it_support_rag_assistant.services.audit_service import log_workflow_execution
@@ -60,6 +61,51 @@ async def _safe_log_audit(
         return None
 
 
+def _run_traced_workflow(
+    graph: CompiledStateGraph,
+    initial_state: dict[str, Any],
+    *,
+    query: str,
+    session_id: str | None,
+) -> dict[str, Any]:
+    """Invoke the compiled LangGraph workflow inside a Langfuse trace context."""
+    with trace_chat_workflow(
+        query=query,
+        session_id=session_id,
+        metadata={"endpoint": "/api/v1/chat"},
+    ) as (run_config, root_span):
+        try:
+            result: dict[str, Any] = (
+                graph.invoke(initial_state, config=run_config)
+                if run_config
+                else graph.invoke(initial_state)
+            )
+        except Exception as exc:
+            if root_span is not None:
+                root_span.update(level="ERROR", status_message=str(exc))
+            raise
+
+        if root_span is not None:
+            root_span.update(
+                output={
+                    "answer": (result.get("generation") or "").strip(),
+                    "answer_source": result.get("answer_source"),
+                    "confidence": result.get("confidence"),
+                    "citations": result.get("citations") or [],
+                },
+                metadata={
+                    "route": result.get("route"),
+                    "kb_grade": result.get("kb_grade"),
+                    "web_grade": result.get("web_grade"),
+                    "retries": result.get("retries", 0),
+                    "kb_doc_count": len(result.get("kb_documents") or []),
+                    "web_result_count": len(result.get("web_results") or []),
+                    "trace": result.get("trace") or [],
+                },
+            )
+        return result
+
+
 async def handle_chat(payload: ChatRequest) -> ChatResponse:
     """Execute the Agentic RAG workflow for a chat request and audit the result."""
     graph = get_compiled_graph()
@@ -71,7 +117,13 @@ async def handle_chat(payload: ChatRequest) -> ChatResponse:
 
     try:
         # Run synchronous LangGraph nodes in a worker thread so the FastAPI loop stays unblocked.
-        result: dict[str, Any] = await asyncio.to_thread(graph.invoke, initial_state)
+        result = await asyncio.to_thread(
+            _run_traced_workflow,
+            graph,
+            initial_state,
+            query=payload.query,
+            session_id=payload.session_id,
+        )
     except Exception as exc:
         latency_ms = (time.perf_counter() - started) * 1000
         logger.exception("Workflow execution failed for query.")

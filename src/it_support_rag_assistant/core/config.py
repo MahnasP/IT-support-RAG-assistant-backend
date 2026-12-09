@@ -32,6 +32,12 @@ class Settings(BaseSettings):
     langchain_api_key: str = ""
     langchain_project: str = "it-support-rag-assistant"
 
+    # Langfuse
+    langfuse_public_key: str = ""
+    langfuse_secret_key: str = ""
+    langfuse_base_url: str = "https://cloud.langfuse.com"
+    langfuse_tracing_enabled: bool = True
+
     max_retries:int=1
     admin_api_key:str="change-me"
 
