@@ -9,13 +9,15 @@ from it_support_rag_assistant.api.v1.router import api_router
 from it_support_rag_assistant.core.config import get_settings
 from it_support_rag_assistant.core.logging import setup_logging
 from it_support_rag_assistant.core.tracing import shutdown_langfuse
+from it_support_rag_assistant.rag.embeddings import get_embeddings
 from it_support_rag_assistant.services.audit_service import init_audit_db
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize application resources on startup and flush telemetry on shutdown."""
+    """Initialize startup resources, pre-warm embeddings, and flush telemetry on exit."""
     await asyncio.to_thread(init_audit_db)
+    await asyncio.to_thread(get_embeddings)
     yield
     await asyncio.to_thread(shutdown_langfuse)
 

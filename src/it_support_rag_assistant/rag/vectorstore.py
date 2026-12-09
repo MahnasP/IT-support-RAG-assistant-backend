@@ -1,3 +1,4 @@
+from functools import lru_cache
 import time
 from typing import Any
 
@@ -41,8 +42,9 @@ def ensure_index(
             time.sleep(1)
 
 
+@lru_cache
 def get_vectorstore() -> PineconeVectorStore:
-    """Return a PineconeVectorStore bound to the configured index and namespace."""
+    """Return a cached PineconeVectorStore bound to the configured index and namespace."""
     settings = get_settings()
     ensure_index(settings.pinecone_index_name, settings.pinecone_api_key)
     return PineconeVectorStore(
@@ -51,6 +53,12 @@ def get_vectorstore() -> PineconeVectorStore:
         pinecone_api_key=settings.pinecone_api_key,
         namespace=settings.pinecone_namespace or None,
     )
+
+
+def reset_vectorstore_cache() -> None:
+    """Clear the cached PineconeVectorStore so the next call re-verifies the index."""
+    if hasattr(get_vectorstore, "cache_clear"):
+        get_vectorstore.cache_clear()
 
 
 def get_retriever(
@@ -85,8 +93,12 @@ def add_documents(
     #       so re-ingesting the same document upserts in place instead of creating duplicate vectors.
     vectorstore = get_vectorstore()
     stored_ids: list[str] = []
-    for start in range(0, len(documents), batch_size):
-        batch = documents[start : start + batch_size]
-        batch_ids = ids[start : start + batch_size] if ids is not None else None
-        stored_ids.extend(vectorstore.add_documents(batch, ids=batch_ids))
+    try:
+        for start in range(0, len(documents), batch_size):
+            batch = documents[start : start + batch_size]
+            batch_ids = ids[start : start + batch_size] if ids is not None else None
+            stored_ids.extend(vectorstore.add_documents(batch, ids=batch_ids))
+    except Exception:
+        reset_vectorstore_cache()
+        raise
     return stored_ids

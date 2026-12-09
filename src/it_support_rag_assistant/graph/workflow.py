@@ -7,6 +7,7 @@ from it_support_rag_assistant.graph.edges import (
     route_after_web_grade,
 )
 from it_support_rag_assistant.graph.nodes import (
+    blocked_answer_node,
     fallback_answer_node,
     generate_kb_node,
     generate_web_node,
@@ -25,13 +26,14 @@ def build_graph() -> CompiledStateGraph:
 
     Flow:
         START -> router
-            ├── 'kb'     -> retrieve_kb -> grade_kb
+            ├── 'kb'      -> retrieve_kb -> grade_kb
             │                   ├── 'good' -> generate_kb -> END
             │                   ├── 'weak' (retries < max_retries) -> rewrite_query -> retrieve_kb
             │                   └── 'weak' (retries >= max_retries) -> web_search -> grade_web
             │                                   ├── 'good' -> generate_web -> END
             │                                   └── 'weak' -> fallback_answer -> END
-            └── 'direct' -> fallback_answer -> END
+            ├── 'direct'  -> fallback_answer -> END
+            └── 'blocked' -> blocked_answer -> END
     """
     builder = StateGraph(GraphState)
 
@@ -44,6 +46,7 @@ def build_graph() -> CompiledStateGraph:
     builder.add_node("generate_kb", generate_kb_node)
     builder.add_node("generate_web", generate_web_node)
     builder.add_node("fallback_answer", fallback_answer_node)
+    builder.add_node("blocked_answer", blocked_answer_node)
 
     builder.add_edge(START, "router")
     builder.add_conditional_edges(
@@ -52,6 +55,7 @@ def build_graph() -> CompiledStateGraph:
         {
             "retrieve_kb": "retrieve_kb",
             "fallback_answer": "fallback_answer",
+            "blocked_answer": "blocked_answer",
         },
     )
     builder.add_edge("retrieve_kb", "grade_kb")
@@ -78,6 +82,7 @@ def build_graph() -> CompiledStateGraph:
     builder.add_edge("generate_kb", END)
     builder.add_edge("generate_web", END)
     builder.add_edge("fallback_answer", END)
+    builder.add_edge("blocked_answer", END)
 
     # TODO: Keep stateless for now; when enabling multi-turn memory, accept a SQLite checkpointer
     #       (AsyncSqliteSaver) here. See TODO.md §4 for context-trimming and thread cleanup notes.

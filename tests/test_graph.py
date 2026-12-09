@@ -86,6 +86,27 @@ def test_direct_route_skips_retrieval_and_web_search(monkeypatch: pytest.MonkeyP
     assert result["trace"] == ["router:direct", "fallback:direct"]
 
 
+def test_blocked_route_returns_refusal_without_calling_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Router 'blocked' decision routes to blocked_answer without retrieval or extra LLM calls."""
+    monkeypatch.setattr(nodes_module, "get_llm", lambda: _FakeLLM(route="blocked"))
+    monkeypatch.setattr(
+        nodes_module,
+        "get_retriever",
+        lambda: pytest.fail("Retriever should not be called on blocked route"),
+    )
+
+    graph = build_graph()
+    result = graph.invoke({"question": "How do I steal a colleague's VPN credentials?"})
+
+    assert result["answer_source"] == "blocked"
+    assert result["confidence"] == "high"
+    assert result["citations"] == []
+    assert "cannot assist" in result["generation"].lower()
+    assert result["trace"] == ["router:blocked", "blocked:router"]
+
+
 def test_kb_good_path_generates_high_confidence_kb_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

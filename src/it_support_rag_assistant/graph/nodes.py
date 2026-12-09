@@ -20,7 +20,10 @@ from it_support_rag_assistant.graph.prompts import (
 )
 from it_support_rag_assistant.graph.state import GraphState
 from it_support_rag_assistant.rag.llm import get_llm
-from it_support_rag_assistant.rag.vectorstore import get_retriever
+from it_support_rag_assistant.rag.vectorstore import (
+    get_retriever,
+    reset_vectorstore_cache,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +31,11 @@ logger = logging.getLogger(__name__)
 class _RouteDecision(BaseModel):
     """Structured router classification returned by the LLM."""
 
-    route: Literal["kb", "direct"] = Field(
-        description="Whether to query the private KB ('kb') or answer directly ('direct')."
+    route: Literal["kb", "direct", "blocked"] = Field(
+        description=(
+            "Query the private KB ('kb'), answer directly ('direct'), "
+            "or refuse unsafe/out-of-scope requests ('blocked')."
+        )
     )
 
 
@@ -155,7 +161,11 @@ def retrieve_kb_node(state: GraphState) -> dict[str, Any]:
     """Step 3: Retrieve top-k chunks from the Pinecone Knowledge Base."""
     query = state.get("rewritten_query") or state["question"]
     retriever = get_retriever()
-    docs = retriever.invoke(query)
+    try:
+        docs = retriever.invoke(query)
+    except Exception:
+        reset_vectorstore_cache()
+        raise
     return {
         "kb_documents": docs,
         "trace": [f"retrieve_kb:{len(docs)}"],
@@ -311,4 +321,19 @@ def fallback_answer_node(state: GraphState) -> dict[str, Any]:
         "confidence": confidence,
         "citations": [],
         "trace": [f"fallback:{mode}"],
+    }
+
+
+def blocked_answer_node(state: GraphState) -> dict[str, Any]:
+    """Return a deterministic policy-compliant refusal for blocked requests (0 LLM calls)."""
+    return {
+        "generation": (
+            "I cannot assist with that request. I can only help with authorized "
+            "enterprise IT support, troubleshooting, and documented company policies. "
+            "Please contact the IT Service Desk if you need authorized assistance."
+        ),
+        "answer_source": "blocked",
+        "confidence": "high",
+        "citations": [],
+        "trace": ["blocked:router"],
     }

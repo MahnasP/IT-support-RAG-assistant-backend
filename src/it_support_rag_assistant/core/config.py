@@ -40,6 +40,8 @@ class Settings(BaseSettings):
 
     max_retries:int=1
     admin_api_key:str="change-me"
+    chat_rate_limit_requests: int = 30
+    chat_rate_limit_window_seconds: int = 60
 
     audit_db_path:str=str(BASE_DIR/"data"/"audit.db")
     upload_dir:str=str(BASE_DIR/"uploads")
