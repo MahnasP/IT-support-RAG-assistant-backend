@@ -68,9 +68,15 @@ class _FakeLLM:
         return SimpleNamespace(content="Hello! How can I help with IT support today?")
 
 
+def _patch_llms(monkeypatch: pytest.MonkeyPatch, llm: Any) -> None:
+    """Route both primary and fast LLM factories to the fake LLM."""
+    monkeypatch.setattr(nodes_module, "get_llm", lambda: llm)
+    monkeypatch.setattr(nodes_module, "get_fast_llm", lambda: llm)
+
+
 def test_direct_route_skips_retrieval_and_web_search(monkeypatch: pytest.MonkeyPatch) -> None:
     """Router 'direct' decision goes straight to fallback_answer without hitting Pinecone or Tavily."""
-    monkeypatch.setattr(nodes_module, "get_llm", lambda: _FakeLLM(route="direct"))
+    _patch_llms(monkeypatch, _FakeLLM(route="direct"))
     monkeypatch.setattr(
         nodes_module,
         "get_retriever",
@@ -90,7 +96,7 @@ def test_blocked_route_returns_refusal_without_calling_tools(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Router 'blocked' decision routes to blocked_answer without retrieval or extra LLM calls."""
-    monkeypatch.setattr(nodes_module, "get_llm", lambda: _FakeLLM(route="blocked"))
+    _patch_llms(monkeypatch, _FakeLLM(route="blocked"))
     monkeypatch.setattr(
         nodes_module,
         "get_retriever",
@@ -123,7 +129,7 @@ def test_kb_good_path_generates_high_confidence_kb_answer(
         )
     ]
     fake_retriever = SimpleNamespace(invoke=lambda _q: kb_docs)
-    monkeypatch.setattr(nodes_module, "get_llm", lambda: _FakeLLM(route="kb", kb_grade="good"))
+    _patch_llms(monkeypatch, _FakeLLM(route="kb", kb_grade="good"))
     monkeypatch.setattr(nodes_module, "get_retriever", lambda: fake_retriever)
 
     graph = build_graph()
@@ -135,6 +141,38 @@ def test_kb_good_path_generates_high_confidence_kb_answer(
     assert result["citations"][0]["source"] == "07_Password_MFA_SSO_and_Account_Recovery_Guide.pdf"
     assert result["citations"][0]["page_label"] == "2"
     assert result["trace"] == ["router:kb", "retrieve_kb:1", "grade_kb:good", "generate_kb"]
+
+
+def test_fast_llm_used_for_routing_and_grading_while_main_llm_generates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify fast LLM handles router/grader while primary LLM handles final answer."""
+    calls: list[str] = []
+
+    class _TrackedLLM(_FakeLLM):
+        def __init__(self, label: str, **kwargs: Any) -> None:
+            super().__init__(**kwargs)
+            self._label = label
+
+        def with_structured_output(self, schema: type) -> Any:
+            calls.append(f"{self._label}:structured:{schema.__name__}")
+            return super().with_structured_output(schema)
+
+        def invoke(self, messages: list[Any]) -> SimpleNamespace:
+            calls.append(f"{self._label}:text")
+            return super().invoke(messages)
+
+    kb_docs = [Document(page_content="Reset MFA.", metadata={"source": "mfa.pdf"})]
+    monkeypatch.setattr(nodes_module, "get_fast_llm", lambda: _TrackedLLM("fast", route="kb", kb_grade="good"))
+    monkeypatch.setattr(nodes_module, "get_llm", lambda: _TrackedLLM("main"))
+    monkeypatch.setattr(nodes_module, "get_retriever", lambda: SimpleNamespace(invoke=lambda _q: kb_docs))
+
+    build_graph().invoke({"question": "How do I reset MFA?"})
+    assert calls == [
+        "fast:structured:_RouteDecision",
+        "fast:structured:_GradeDecision",
+        "main:text",
+    ]
 
 
 def test_weak_kb_rewrites_query_and_succeeds_within_max_retries(
@@ -153,7 +191,7 @@ def test_weak_kb_rewrites_query_and_succeeds_within_max_retries(
         kb_grade=["weak", "good"],
         rewritten_query="VPN MFA token reset procedure",
     )
-    monkeypatch.setattr(nodes_module, "get_llm", lambda: fake_llm)
+    _patch_llms(monkeypatch, fake_llm)
     monkeypatch.setattr(nodes_module, "get_retriever", lambda: SimpleNamespace(invoke=fake_retrieve))
     monkeypatch.setattr(edges_module, "get_settings", lambda: SimpleNamespace(max_retries=1))
 
@@ -199,11 +237,7 @@ def test_weak_kb_exhausts_retries_then_uses_good_web_search(
                 ]
             }
 
-    monkeypatch.setattr(
-        nodes_module,
-        "get_llm",
-        lambda: _FakeLLM(route="kb", kb_grade="weak", web_grade="good"),
-    )
+    _patch_llms(monkeypatch, _FakeLLM(route="kb", kb_grade="weak", web_grade="good"))
     monkeypatch.setattr(nodes_module, "get_retriever", lambda: fake_retriever)
     monkeypatch.setattr(nodes_module, "get_settings", lambda: fake_settings)
     monkeypatch.setattr(edges_module, "get_settings", lambda: fake_settings)
@@ -236,7 +270,7 @@ def test_weak_kb_and_empty_web_produces_low_confidence_fallback(
     fake_retriever = SimpleNamespace(invoke=lambda _q: [])
     fake_settings = SimpleNamespace(tavily_api_key="", top_k=4, max_retries=0)
 
-    monkeypatch.setattr(nodes_module, "get_llm", lambda: _FakeLLM(route="kb"))
+    _patch_llms(monkeypatch, _FakeLLM(route="kb"))
     monkeypatch.setattr(nodes_module, "get_retriever", lambda: fake_retriever)
     monkeypatch.setattr(nodes_module, "get_settings", lambda: fake_settings)
     monkeypatch.setattr(edges_module, "get_settings", lambda: fake_settings)

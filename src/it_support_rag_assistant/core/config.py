@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     groq_api_key: str = ""
     openai_api_key: str = ""
     llm_model: str = "openai/gpt-oss-120b"
+    fast_llm_model: str = "openai/gpt-oss-20b"
     embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
 
     # Vector Store (Pinecone)
@@ -38,9 +39,10 @@ class Settings(BaseSettings):
     langfuse_base_url: str = "https://cloud.langfuse.com"
     langfuse_tracing_enabled: bool = True
 
-    max_retries:int=1
-    admin_api_key:str="change-me"
-    chat_rate_limit_requests: int = 30
+    max_retries: int = 0
+    admin_api_key: str = "change-me"
+    chat_rate_limit_requests: int = 3
+    chat_global_rate_limit_requests: int = 4
     chat_rate_limit_window_seconds: int = 60
 
     audit_db_path:str=str(BASE_DIR/"data"/"audit.db")

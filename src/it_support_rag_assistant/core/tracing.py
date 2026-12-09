@@ -63,6 +63,7 @@ def trace_chat_workflow(
     prop_metadata = _stringify_metadata(
         {
             "llm_model": settings.llm_model,
+            "fast_llm_model": settings.fast_llm_model,
             "embedding_model": settings.embedding_model,
             **(metadata or {}),
         }

@@ -19,7 +19,7 @@ from it_support_rag_assistant.graph.prompts import (
     WEB_ANSWER_PROMPT,
 )
 from it_support_rag_assistant.graph.state import GraphState
-from it_support_rag_assistant.rag.llm import get_llm
+from it_support_rag_assistant.rag.llm import get_fast_llm, get_llm
 from it_support_rag_assistant.rag.vectorstore import (
     get_retriever,
     reset_vectorstore_cache,
@@ -144,7 +144,7 @@ def _invoke_text_llm(system_prompt: str, user_content: str) -> str:
 
 def router_node(state: GraphState) -> dict[str, Any]:
     """Step 2: Classify whether the question needs private KB retrieval or direct reply."""
-    llm = get_llm().with_structured_output(_RouteDecision)
+    llm = get_fast_llm().with_structured_output(_RouteDecision)
     decision: _RouteDecision = llm.invoke(
         [
             SystemMessage(content=ROUTER_PROMPT),
@@ -179,7 +179,7 @@ def grade_kb_node(state: GraphState) -> dict[str, Any]:
     if not docs:
         return {"kb_grade": "weak", "trace": ["grade_kb:weak"]}
 
-    llm = get_llm().with_structured_output(_GradeDecision)
+    llm = get_fast_llm().with_structured_output(_GradeDecision)
     prompt_input = (
         f"Question: {state['question']}\n\n"
         f"Retrieved KB Evidence:\n{_format_kb_context(docs)}"
@@ -199,7 +199,7 @@ def grade_kb_node(state: GraphState) -> dict[str, Any]:
 def rewrite_query_node(state: GraphState) -> dict[str, Any]:
     """Step 4b: Rewrite the question to improve KB retrieval within max_retries."""
     current_query = state.get("rewritten_query") or state["question"]
-    llm = get_llm().with_structured_output(_RewrittenQuery)
+    llm = get_fast_llm().with_structured_output(_RewrittenQuery)
     result: _RewrittenQuery = llm.invoke(
         [
             SystemMessage(content=REWRITE_QUERY_PROMPT),
@@ -254,7 +254,7 @@ def grade_web_node(state: GraphState) -> dict[str, Any]:
     if not results:
         return {"web_grade": "weak", "trace": ["grade_web:weak"]}
 
-    llm = get_llm().with_structured_output(_GradeDecision)
+    llm = get_fast_llm().with_structured_output(_GradeDecision)
     prompt_input = (
         f"Question: {state['question']}\n\n"
         f"Web Search Snippets:\n{_format_web_context(results)}"

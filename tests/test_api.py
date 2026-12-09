@@ -222,13 +222,14 @@ def test_chat_redacts_secrets_and_blocks_prompt_injection_before_graph(
     assert any(step.startswith("guardrail:blocked:") for step in inj_data["trace"])
 
 
-def test_chat_rate_limit_returns_429(
+def test_chat_rate_limit_returns_429_for_per_ip_and_global_limits(
     client: TestClient,
     test_settings: Settings,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Exceeding chat_rate_limit_requests returns HTTP 429 with Retry-After header."""
+    """Enforce both per-IP and global rate limits and return HTTP 429 with Retry-After."""
     test_settings.chat_rate_limit_requests = 2
+    test_settings.chat_global_rate_limit_requests = 3
     test_settings.chat_rate_limit_window_seconds = 60
 
     fake_graph = SimpleNamespace(
@@ -243,12 +244,18 @@ def test_chat_rate_limit_returns_429(
     )
     monkeypatch.setattr(chat_service, "get_compiled_graph", lambda: fake_graph)
 
-    assert client.post("/api/v1/chat", json={"query": "hi 1"}).status_code == 200
-    assert client.post("/api/v1/chat", json={"query": "hi 2"}).status_code == 200
+    # IP A: 2 allowed, 3rd blocked by per-IP cap (global count is still 2).
+    assert client.post("/api/v1/chat", json={"query": "hi 1"}, headers={"X-Forwarded-For": "10.0.0.1"}).status_code == 200
+    assert client.post("/api/v1/chat", json={"query": "hi 2"}, headers={"X-Forwarded-For": "10.0.0.1"}).status_code == 200
+    ip_limited = client.post("/api/v1/chat", json={"query": "hi 3"}, headers={"X-Forwarded-For": "10.0.0.1"})
+    assert ip_limited.status_code == 429
+    assert "Retry-After" in ip_limited.headers
 
-    limited = client.post("/api/v1/chat", json={"query": "hi 3"})
-    assert limited.status_code == 429
-    assert "Retry-After" in limited.headers
+    # IP B: 1 allowed (global count reaches 3), then blocked by global cap.
+    assert client.post("/api/v1/chat", json={"query": "hi 4"}, headers={"X-Forwarded-For": "10.0.0.2"}).status_code == 200
+    global_limited = client.post("/api/v1/chat", json={"query": "hi 5"}, headers={"X-Forwarded-For": "10.0.0.3"})
+    assert global_limited.status_code == 429
+    assert "Retry-After" in global_limited.headers
 
 
 # ---------------------------------------------------------------------------
