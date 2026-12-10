@@ -20,12 +20,13 @@ ROUTER_PROMPT = (
 )
 
 GRADE_KB_PROMPT = (
-    "You are grading whether retrieved private knowledge base (KB) passages are "
-    "sufficient to answer the user's IT support question accurately.\n"
-    "- Output 'good' if the passages contain relevant, concrete steps, rules, or facts "
-    "that directly address the question.\n"
-    "- Output 'weak' if the passages are off-topic, too vague, or missing key details "
-    "needed to answer safely."
+    "You are grading whether retrieved private knowledge base (KB) passages contain "
+    "useful evidence to answer the user's IT support question.\n"
+    "- Output 'good' if at least one passage contains relevant, concrete steps, rules, "
+    "or facts that meaningfully address the question (even if other passages are "
+    "summaries or cover only part of a multi-part question).\n"
+    "- Output 'weak' only if all passages are off-topic, purely generic boilerplate, "
+    "or lack actionable details to answer safely."
 )
 
 REWRITE_QUERY_PROMPT = (
