@@ -6,11 +6,13 @@ from it_support_rag_assistant.graph.state import GraphState
 
 def route_after_router(
     state: GraphState,
-) -> Literal["retrieve_kb", "fallback_answer", "blocked_answer"]:
-    """Route KB questions to retrieval, chat to fallback, and unsafe requests to refusal."""
+) -> Literal["retrieve_kb", "fallback_answer", "out_of_scope_answer", "blocked_answer"]:
+    """Route KB queries to retrieval, greetings to fallback, off-topic/unsafe to refusals."""
     route = state.get("route", "kb")
     if route == "blocked":
         return "blocked_answer"
+    if route == "out_of_scope":
+        return "out_of_scope_answer"
     if route == "direct":
         return "fallback_answer"
     return "retrieve_kb"

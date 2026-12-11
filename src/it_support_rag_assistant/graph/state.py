@@ -16,7 +16,7 @@ class GraphState(TypedDict):
     session_id: NotRequired[str | None]
 
     # --- 2. Router Decision ---
-    route: NotRequired[Literal["kb", "direct", "blocked"]]
+    route: NotRequired[Literal["kb", "direct", "out_of_scope", "blocked"]]
 
     # --- 3–4. Private Knowledge Base (Pinecone) Retrieval & Grading ---
     kb_documents: NotRequired[list[Document]]
@@ -32,7 +32,9 @@ class GraphState(TypedDict):
 
     # --- 7–10. Final Answer, Citations, Source Confidence & Execution Trace ---
     generation: NotRequired[str]
-    answer_source: NotRequired[Literal["kb", "web", "direct", "fallback", "blocked"]]
+    answer_source: NotRequired[
+        Literal["kb", "web", "direct", "fallback", "out_of_scope", "blocked"]
+    ]
     confidence: NotRequired[Literal["high", "medium", "low"]]
     citations: NotRequired[list[dict[str, Any]]]
     # Reducer appends each node's step label automatically across transitions.

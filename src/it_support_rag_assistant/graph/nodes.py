@@ -27,14 +27,31 @@ from it_support_rag_assistant.rag.vectorstore import (
 
 logger = logging.getLogger(__name__)
 
+# Restrict fallback web searches to official enterprise IT & vendor documentation domains.
+_TRUSTED_IT_DOMAINS: tuple[str, ...] = (
+    "learn.microsoft.com",
+    "support.microsoft.com",
+    "support.apple.com",
+    "docs.servicenow.com",
+    "help.salesforce.com",
+    "help.sap.com",
+    "community.workday.com",
+    "help.okta.com",
+    "help.duo.com",
+    "community.cisco.com",
+    "support.zoom.com",
+    "support.atlassian.com",
+)
+
 
 class _RouteDecision(BaseModel):
     """Structured router classification returned by the LLM."""
 
-    route: Literal["kb", "direct", "blocked"] = Field(
+    route: Literal["kb", "direct", "out_of_scope", "blocked"] = Field(
         description=(
-            "Query the private KB ('kb'), answer directly ('direct'), "
-            "or refuse unsafe/out-of-scope requests ('blocked')."
+            "Query the private KB ('kb'), answer brief greetings ('direct'), "
+            "decline unrelated benign requests ('out_of_scope'), "
+            "or refuse unsafe/malicious requests ('blocked')."
         )
     )
 
@@ -225,6 +242,7 @@ def web_search_node(state: GraphState) -> dict[str, Any]:
     query = state.get("rewritten_query") or state["question"]
     search_tool = TavilySearch(
         max_results=settings.top_k,
+        include_domains=list(_TRUSTED_IT_DOMAINS),
         api_wrapper=TavilySearchAPIWrapper(tavily_api_key=settings.tavily_api_key),
     )
 
@@ -336,4 +354,21 @@ def blocked_answer_node(state: GraphState) -> dict[str, Any]:
         "confidence": "high",
         "citations": [],
         "trace": ["blocked:router"],
+    }
+
+
+def out_of_scope_answer_node(state: GraphState) -> dict[str, Any]:
+    """Return a polite scope redirect for non-IT/non-company benign queries (0 LLM calls)."""
+    return {
+        "generation": (
+            "I am your Enterprise IT Support Assistant and can only help with "
+            "workplace IT troubleshooting (VPN, MFA, SSO, Microsoft 365, ServiceNow, "
+            "Salesforce, SAP, Workday, endpoints, network issues), company IT policies, "
+            "and employee self-service questions. I cannot assist with general coding "
+            "puzzles or unrelated topics."
+        ),
+        "answer_source": "out_of_scope",
+        "confidence": "high",
+        "citations": [],
+        "trace": ["out_of_scope:router"],
     }

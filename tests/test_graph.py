@@ -113,6 +113,27 @@ def test_blocked_route_returns_refusal_without_calling_tools(
     assert result["trace"] == ["router:blocked", "blocked:router"]
 
 
+def test_out_of_scope_route_returns_redirect_without_calling_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Router 'out_of_scope' routes to out_of_scope_answer without hitting KB or Tavily."""
+    _patch_llms(monkeypatch, _FakeLLM(route="out_of_scope"))
+    monkeypatch.setattr(
+        nodes_module,
+        "get_retriever",
+        lambda: pytest.fail("Retriever should not be called on out_of_scope route"),
+    )
+
+    graph = build_graph()
+    result = graph.invoke({"question": "Write Python code for LeetCode Two Sum"})
+
+    assert result["answer_source"] == "out_of_scope"
+    assert result["confidence"] == "high"
+    assert result["citations"] == []
+    assert "enterprise it support" in result["generation"].lower()
+    assert result["trace"] == ["router:out_of_scope", "out_of_scope:router"]
+
+
 def test_kb_good_path_generates_high_confidence_kb_answer(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -222,8 +243,8 @@ def test_weak_kb_exhausts_retries_then_uses_good_web_search(
     fake_settings = SimpleNamespace(tavily_api_key="tvly-test", top_k=4, max_retries=1)
 
     class _FakeTavily:
-        def __init__(self, **_kwargs: Any) -> None:
-            pass
+        def __init__(self, **kwargs: Any) -> None:
+            assert kwargs.get("include_domains") == list(nodes_module._TRUSTED_IT_DOMAINS)
 
         def invoke(self, _payload: dict[str, Any]) -> dict[str, Any]:
             return {

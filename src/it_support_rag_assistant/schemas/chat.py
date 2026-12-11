@@ -67,7 +67,7 @@ class ChatResponse(BaseModel):
     """Assistant response payload."""
 
     answer: str
-    answer_source: Literal["kb", "web", "direct", "fallback", "blocked"] | None = None
+    answer_source: Literal["kb", "web", "direct", "fallback", "out_of_scope", "blocked"] | None = None
     confidence: Literal["high", "medium", "low"] | None = None
     sources: list[SourceDocument] = Field(default_factory=list)
     trace: list[str] = Field(default_factory=list)

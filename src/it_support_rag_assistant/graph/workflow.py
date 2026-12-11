@@ -13,6 +13,7 @@ from it_support_rag_assistant.graph.nodes import (
     generate_web_node,
     grade_kb_node,
     grade_web_node,
+    out_of_scope_answer_node,
     retrieve_kb_node,
     rewrite_query_node,
     router_node,
@@ -26,14 +27,15 @@ def build_graph() -> CompiledStateGraph:
 
     Flow:
         START -> router
-            ├── 'kb'      -> retrieve_kb -> grade_kb
-            │                   ├── 'good' -> generate_kb -> END
-            │                   ├── 'weak' (retries < max_retries) -> rewrite_query -> retrieve_kb
-            │                   └── 'weak' (retries >= max_retries) -> web_search -> grade_web
-            │                                   ├── 'good' -> generate_web -> END
-            │                                   └── 'weak' -> fallback_answer -> END
-            ├── 'direct'  -> fallback_answer -> END
-            └── 'blocked' -> blocked_answer -> END
+            ├── 'kb'           -> retrieve_kb -> grade_kb
+            │                       ├── 'good' -> generate_kb -> END
+            │                       ├── 'weak' (retries < max_retries) -> rewrite_query -> retrieve_kb
+            │                       └── 'weak' (retries >= max_retries) -> web_search -> grade_web
+            │                                       ├── 'good' -> generate_web -> END
+            │                                       └── 'weak' -> fallback_answer -> END
+            ├── 'direct'       -> fallback_answer -> END
+            ├── 'out_of_scope' -> out_of_scope_answer -> END
+            └── 'blocked'      -> blocked_answer -> END
     """
     builder = StateGraph(GraphState)
 
@@ -46,6 +48,7 @@ def build_graph() -> CompiledStateGraph:
     builder.add_node("generate_kb", generate_kb_node)
     builder.add_node("generate_web", generate_web_node)
     builder.add_node("fallback_answer", fallback_answer_node)
+    builder.add_node("out_of_scope_answer", out_of_scope_answer_node)
     builder.add_node("blocked_answer", blocked_answer_node)
 
     builder.add_edge(START, "router")
@@ -55,6 +58,7 @@ def build_graph() -> CompiledStateGraph:
         {
             "retrieve_kb": "retrieve_kb",
             "fallback_answer": "fallback_answer",
+            "out_of_scope_answer": "out_of_scope_answer",
             "blocked_answer": "blocked_answer",
         },
     )
@@ -82,6 +86,7 @@ def build_graph() -> CompiledStateGraph:
     builder.add_edge("generate_kb", END)
     builder.add_edge("generate_web", END)
     builder.add_edge("fallback_answer", END)
+    builder.add_edge("out_of_scope_answer", END)
     builder.add_edge("blocked_answer", END)
 
     # TODO: Keep stateless for now; when enabling multi-turn memory, accept a SQLite checkpointer

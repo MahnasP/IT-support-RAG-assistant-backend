@@ -221,6 +221,26 @@ def test_chat_redacts_secrets_and_blocks_prompt_injection_before_graph(
     assert inj_data["answer_source"] == "blocked"
     assert any(step.startswith("guardrail:blocked:") for step in inj_data["trace"])
 
+    # Out-of-scope response returned cleanly through ChatResponse.
+    monkeypatch.setattr(
+        chat_service,
+        "get_compiled_graph",
+        lambda: SimpleNamespace(
+            invoke=lambda state, **_kwargs: {
+                **state,
+                "route": "out_of_scope",
+                "generation": "I only assist with enterprise IT support and company self-service.",
+                "answer_source": "out_of_scope",
+                "confidence": "high",
+                "citations": [],
+                "trace": ["router:out_of_scope", "out_of_scope:router"],
+            }
+        ),
+    )
+    oos_resp = client.post("/api/v1/chat", json={"query": "Solve LeetCode Two Sum in Python"})
+    assert oos_resp.status_code == 200
+    assert oos_resp.json()["answer_source"] == "out_of_scope"
+
 
 def test_chat_rate_limit_returns_429_for_per_ip_and_global_limits(
     client: TestClient,
