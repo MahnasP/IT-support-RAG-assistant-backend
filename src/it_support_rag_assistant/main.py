@@ -9,15 +9,25 @@ from it_support_rag_assistant.api.v1.router import api_router
 from it_support_rag_assistant.core.config import get_settings
 from it_support_rag_assistant.core.logging import setup_logging
 from it_support_rag_assistant.core.tracing import shutdown_langfuse
-from it_support_rag_assistant.rag.embeddings import get_embeddings
 from it_support_rag_assistant.services.audit_service import init_audit_db
+
+
+def _parse_cors_origins(raw_origins: str) -> list[str]:
+    """Parse a comma-separated CORS origins string into normalized origin values."""
+    origins = [
+        cleaned
+        for item in raw_origins.split(",")
+        if (cleaned := item.strip().rstrip("/"))
+    ]
+    if "*" in origins:
+        return ["*"]
+    return origins
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-    """Initialize startup resources, pre-warm embeddings, and flush telemetry on exit."""
+    """Initialize startup resources and flush telemetry on exit."""
     await asyncio.to_thread(init_audit_db)
-    await asyncio.to_thread(get_embeddings)
     yield
     await asyncio.to_thread(shutdown_langfuse)
 
@@ -32,12 +42,14 @@ def create_app() -> FastAPI:
         debug=settings.debug,
         lifespan=lifespan,
     )
+    allowed_origins = _parse_cors_origins(settings.cors_origins)
     application.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
+        allow_origins=allowed_origins,
         allow_credentials=False,
-        allow_methods=["*"],
-        allow_headers=["*"],
+        allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+        allow_headers=["Content-Type", "Accept", "X-API-Key"],
+        expose_headers=["Retry-After"],
     )
     application.include_router(api_router, prefix=settings.api_v1_prefix)
     return application

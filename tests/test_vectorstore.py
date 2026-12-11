@@ -115,6 +115,51 @@ def test_get_vectorstore_uses_configured_namespace(
     assert captured[1]["namespace"] is None
 
 
+def test_get_vectorstore_passes_embedding_dimension_to_ensure_index(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """get_vectorstore forwards settings.embedding_dimension or defaults to 1024."""
+    assert vs_module.DEFAULT_EMBEDDING_DIMENSION == 1024
+    seen_dimensions: list[int | None] = []
+
+    def fake_ensure_index(_name: str, _key: str, dimension: int | None = None) -> None:
+        seen_dimensions.append(dimension)
+
+    monkeypatch.setattr(vs_module, "ensure_index", fake_ensure_index)
+    monkeypatch.setattr(vs_module, "get_embeddings", lambda: "embedder")
+    monkeypatch.setattr(vs_module, "PineconeVectorStore", lambda **_kwargs: "store")
+    vs_module.reset_vectorstore_cache()
+
+    # Fallback when SimpleNamespace omits embedding_dimension
+    monkeypatch.setattr(
+        vs_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            pinecone_index_name="it-support-rag",
+            pinecone_api_key="pc-test-key",
+            pinecone_namespace="",
+        ),
+    )
+    vs_module.get_vectorstore()
+    vs_module.reset_vectorstore_cache()
+
+    # Explicit embedding_dimension on settings
+    monkeypatch.setattr(
+        vs_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            pinecone_index_name="it-support-rag",
+            pinecone_api_key="pc-test-key",
+            pinecone_namespace="",
+            embedding_dimension=1536,
+        ),
+    )
+    vs_module.get_vectorstore()
+    vs_module.reset_vectorstore_cache()
+
+    assert seen_dimensions == [1024, 1536]
+
+
 def test_get_vectorstore_caches_and_resets_on_error(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

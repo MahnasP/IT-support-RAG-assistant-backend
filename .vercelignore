@@ -1,0 +1,13 @@
+.venv/
+.env
+tests/
+notebooks/
+data/
+uploads/
+.agents/
+*.png
+temp-steps.md
+temprun.py
+TODO.md
+__pycache__/
+.pytest_cache/

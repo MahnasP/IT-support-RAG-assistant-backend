@@ -10,6 +10,7 @@ from it_support_rag_assistant.core import tracing as tracing_module
 from it_support_rag_assistant.core.config import Settings, get_settings as _orig_get_settings
 import it_support_rag_assistant.main as main_module
 from it_support_rag_assistant.main import create_app
+from it_support_rag_assistant.rag import embeddings as embeddings_module
 from it_support_rag_assistant.services import audit_service, ingest_service
 
 
@@ -23,11 +24,19 @@ def test_settings(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Settings:
         admin_api_key="test-admin-key",
         langfuse_tracing_enabled=False,
     )
-    for mod in (config_module, deps_module, tracing_module, audit_service, ingest_service):
+    for mod in (
+        config_module,
+        main_module,
+        deps_module,
+        tracing_module,
+        embeddings_module,
+        audit_service,
+        ingest_service,
+    ):
         if hasattr(mod, "get_settings"):
             monkeypatch.setattr(mod, "get_settings", lambda: settings)
-    monkeypatch.setattr(main_module, "get_embeddings", lambda: None)
     deps_module._get_chat_rate_limiter.cache_clear()
+    embeddings_module.get_embeddings.cache_clear()
     return settings
 
 

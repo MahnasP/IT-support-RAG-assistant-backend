@@ -11,13 +11,15 @@ class Settings(BaseSettings):
     app_env: str = "development"
     debug: bool = False
     api_v1_prefix: str = "/api/v1"
+    cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     # LLM & Embedding Providers
     groq_api_key: str = ""
     openai_api_key: str = ""
     llm_model: str = "openai/gpt-oss-120b"
     fast_llm_model: str = "openai/gpt-oss-20b"
-    embedding_model: str = "sentence-transformers/all-MiniLM-L6-v2"
+    embedding_model: str = "multilingual-e5-large"
+    embedding_dimension: int = 1024
 
     # Vector Store (Pinecone)
     pinecone_api_key: str = ""

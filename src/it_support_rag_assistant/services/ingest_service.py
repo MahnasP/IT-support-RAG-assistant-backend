@@ -7,6 +7,7 @@ import uuid
 from fastapi import UploadFile
 
 from it_support_rag_assistant.core.config import get_settings
+from it_support_rag_assistant.core.tracing import flush_langfuse
 from it_support_rag_assistant.ingestion.pipeline import run_ingestion
 from it_support_rag_assistant.ingestion.splitter import SUPPORTED_DOCUMENT_TYPES
 from it_support_rag_assistant.schemas.ingest import IngestResponse
@@ -111,6 +112,8 @@ async def handle_ingest(
         except Exception as exc:
             logger.exception("Ingestion failed for '%s'.", safe_name)
             raise IngestionFailedError(f"Failed to index '{safe_name}'.") from exc
+        finally:
+            await asyncio.to_thread(flush_langfuse)
 
         if chunks_indexed == 0:
             raise InvalidUploadError(

@@ -10,7 +10,7 @@ from pinecone import Pinecone, ServerlessSpec
 from it_support_rag_assistant.core.config import get_settings
 from it_support_rag_assistant.rag.embeddings import get_embeddings
 
-DEFAULT_EMBEDDING_DIMENSION = 384
+DEFAULT_EMBEDDING_DIMENSION = 1024
 
 
 def ensure_index(
@@ -46,7 +46,11 @@ def ensure_index(
 def get_vectorstore() -> PineconeVectorStore:
     """Return a cached PineconeVectorStore bound to the configured index and namespace."""
     settings = get_settings()
-    ensure_index(settings.pinecone_index_name, settings.pinecone_api_key)
+    ensure_index(
+        settings.pinecone_index_name,
+        settings.pinecone_api_key,
+        dimension=getattr(settings, "embedding_dimension", DEFAULT_EMBEDDING_DIMENSION),
+    )
     return PineconeVectorStore(
         index_name=settings.pinecone_index_name,
         embedding=get_embeddings(),

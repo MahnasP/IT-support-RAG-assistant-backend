@@ -10,7 +10,7 @@ from it_support_rag_assistant.core.guardrails import (
     detect_prompt_injection,
     redact_sensitive_data,
 )
-from it_support_rag_assistant.core.tracing import trace_chat_workflow
+from it_support_rag_assistant.core.tracing import flush_langfuse, trace_chat_workflow
 from it_support_rag_assistant.graph.workflow import build_graph
 from it_support_rag_assistant.schemas.chat import ChatRequest, ChatResponse, SourceDocument
 from it_support_rag_assistant.services.audit_service import log_workflow_execution
@@ -184,6 +184,8 @@ async def handle_chat(payload: ChatRequest) -> ChatResponse:
             error_message=str(exc),
         )
         raise WorkflowExecutionError("Failed to generate an IT support response.") from exc
+    finally:
+        await asyncio.to_thread(flush_langfuse)
 
     full_trace = [*guardrail_trace, *list(result.get("trace") or [])]
     result_for_audit = {**result, "trace": full_trace}

@@ -5,7 +5,9 @@ from typing import Any
 from fastapi.testclient import TestClient
 import pytest
 
-from it_support_rag_assistant.core.config import Settings
+from it_support_rag_assistant.api import deps as deps_module
+from it_support_rag_assistant.core.config import Settings, get_settings as _orig_get_settings
+from it_support_rag_assistant.main import create_app
 from it_support_rag_assistant.services import audit_service, chat_service, ingest_service
 
 ADMIN_HEADERS = {"X-API-Key": "test-admin-key"}
@@ -450,3 +452,178 @@ def test_audit_endpoints_require_admin_and_return_records(
 
     assert client.get("/api/v1/audit/999999", headers=ADMIN_HEADERS).status_code == 404
     assert client.get("/api/v1/audit/0", headers=ADMIN_HEADERS).status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# CORS & Serverless Tracing Flush
+# ---------------------------------------------------------------------------
+
+
+def test_cors_origins_parsing_and_retry_after_exposure(
+    test_settings: Settings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Parse comma-separated CORS_ORIGINS, strip trailing slashes, and expose Retry-After."""
+    monkeypatch.setenv(
+        "CORS_ORIGINS",
+        " https://app.example.com/ , http://localhost:5173// , , ",
+    )
+    parsed_settings = Settings(
+        audit_db_path=test_settings.audit_db_path,
+        upload_dir=test_settings.upload_dir,
+        sample_kb_dir=test_settings.sample_kb_dir,
+        admin_api_key=test_settings.admin_api_key,
+        langfuse_tracing_enabled=False,
+        chat_rate_limit_requests=1,
+        chat_global_rate_limit_requests=5,
+        chat_rate_limit_window_seconds=60,
+    )
+    test_settings.cors_origins = parsed_settings.cors_origins
+    test_settings.chat_rate_limit_requests = 1
+    test_settings.chat_global_rate_limit_requests = 5
+    deps_module._get_chat_rate_limiter.cache_clear()
+
+    fake_graph = SimpleNamespace(
+        invoke=lambda state, **_kwargs: {
+            "question": state["question"],
+            "generation": "OK",
+            "answer_source": "direct",
+            "confidence": "medium",
+            "citations": [],
+            "trace": ["router:direct"],
+        }
+    )
+    monkeypatch.setattr(chat_service, "get_compiled_graph", lambda: fake_graph)
+
+    app = create_app()
+    app.dependency_overrides[_orig_get_settings] = lambda: test_settings
+    with TestClient(app) as cors_client:
+        allowed = cors_client.get(
+            "/api/v1/health",
+            headers={"Origin": "https://app.example.com"},
+        )
+        assert allowed.status_code == 200
+        assert allowed.headers.get("Access-Control-Allow-Origin") == "https://app.example.com"
+        assert "Retry-After" in (allowed.headers.get("Access-Control-Expose-Headers") or "")
+        assert "Access-Control-Allow-Credentials" not in allowed.headers
+
+        disallowed = cors_client.get(
+            "/api/v1/health",
+            headers={"Origin": "https://evil.example.com"},
+        )
+        assert disallowed.status_code == 200
+        assert "Access-Control-Allow-Origin" not in disallowed.headers
+
+        preflight = cors_client.options(
+            "/api/v1/chat",
+            headers={
+                "Origin": "http://localhost:5173",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "X-API-Key, Content-Type",
+            },
+        )
+        assert preflight.status_code == 200
+        assert preflight.headers.get("Access-Control-Allow-Origin") == "http://localhost:5173"
+        assert "POST" in (preflight.headers.get("Access-Control-Allow-Methods") or "")
+        assert "X-API-Key" in (preflight.headers.get("Access-Control-Allow-Headers") or "")
+
+        ok_chat = cors_client.post(
+            "/api/v1/chat",
+            json={"query": "hello"},
+            headers={"Origin": "https://app.example.com", "X-Forwarded-For": "10.1.1.1"},
+        )
+        assert ok_chat.status_code == 200
+
+        limited_chat = cors_client.post(
+            "/api/v1/chat",
+            json={"query": "hello again"},
+            headers={"Origin": "https://app.example.com", "X-Forwarded-For": "10.1.1.1"},
+        )
+        assert limited_chat.status_code == 429
+        assert "Retry-After" in limited_chat.headers
+        assert limited_chat.headers.get("Access-Control-Allow-Origin") == "https://app.example.com"
+        assert "Retry-After" in (limited_chat.headers.get("Access-Control-Expose-Headers") or "")
+
+    # Wildcard "*" stays supported with allow_credentials=False.
+    test_settings.cors_origins = "*"
+    with TestClient(create_app()) as wildcard_client:
+        wildcard = wildcard_client.get(
+            "/api/v1/health",
+            headers={"Origin": "https://any.example.com"},
+        )
+        assert wildcard.status_code == 200
+        assert wildcard.headers.get("Access-Control-Allow-Origin") == "*"
+        assert "Access-Control-Allow-Credentials" not in wildcard.headers
+
+
+def test_chat_and_ingest_flush_langfuse_in_finally(
+    client: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify flush_langfuse runs after both successful and failing chat/ingest requests."""
+    chat_flushes = 0
+    ingest_flushes = 0
+
+    def fake_chat_flush() -> None:
+        nonlocal chat_flushes
+        chat_flushes += 1
+
+    def fake_ingest_flush() -> None:
+        nonlocal ingest_flushes
+        ingest_flushes += 1
+
+    monkeypatch.setattr(chat_service, "flush_langfuse", fake_chat_flush)
+    monkeypatch.setattr(ingest_service, "flush_langfuse", fake_ingest_flush)
+
+    monkeypatch.setattr(
+        chat_service,
+        "get_compiled_graph",
+        lambda: SimpleNamespace(
+            invoke=lambda state, **_kwargs: {
+                "question": state["question"],
+                "generation": "OK",
+                "answer_source": "direct",
+                "confidence": "medium",
+                "citations": [],
+                "trace": ["router:direct"],
+            }
+        ),
+    )
+    assert client.post("/api/v1/chat", json={"query": "hi"}).status_code == 200
+    assert chat_flushes == 1
+
+    monkeypatch.setattr(
+        chat_service,
+        "get_compiled_graph",
+        lambda: SimpleNamespace(
+            invoke=lambda _state, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom"))
+        ),
+    )
+    assert client.post("/api/v1/chat", json={"query": "hi"}).status_code == 502
+    assert chat_flushes == 2
+
+    monkeypatch.setattr(ingest_service, "run_ingestion", lambda *_a, **_kw: 2)
+    assert (
+        client.post(
+            "/api/v1/ingest",
+            headers=ADMIN_HEADERS,
+            files={"file": ("doc.txt", b"hello", "text/plain")},
+        ).status_code
+        == 200
+    )
+    assert ingest_flushes == 1
+
+    monkeypatch.setattr(
+        ingest_service,
+        "run_ingestion",
+        lambda *_a, **_kw: (_ for _ in ()).throw(RuntimeError("pinecone error")),
+    )
+    assert (
+        client.post(
+            "/api/v1/ingest",
+            headers=ADMIN_HEADERS,
+            files={"file": ("doc.txt", b"hello", "text/plain")},
+        ).status_code
+        == 502
+    )
+    assert ingest_flushes == 2
